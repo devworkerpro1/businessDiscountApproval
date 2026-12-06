@@ -1,0 +1,193 @@
+name: Discount Approval Automation
+
+on:
+  issues:
+    types: [opened]
+
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: discount-approval-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  process-request:
+    name: Process Discount Request
+    if: github.event.name == 'issues'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Route discount request
+        uses: actions/github-script@v7
+        env:
+          MANAGER: ${{ vars.MANAGER_GITHUB_USERNAME }}
+        with:
+          script: |
+            const issue = context.payload.issue
+
+            const isRequest = issue.labels.some(
+              label => label.name === "discount-request"
+            );
+
+            if (!isRequest) {
+              core.info("Not a discount request. Skipping.");
+              return;
+            }
+
+            function getField(name) {
+              const escaped = name.replace(
+                /[.*+?^${}()|[\]\\]/g,
+                "\\$&"
+              );
+
+              const regex = new RegExp(
+                `### ${escape}\\s*\\n+([\\s\\S]*?)(?=\\n### |$)`
+              );
+
+              return issue.body?.match(regex)?.[1]?.trim() || "";
+            }
+
+            const customer = getField("Customer name");
+            const discount = getField("Discount percentage");
+            const amount = getField("Opportunity value");
+            const reason = getField("Business justification");
+
+            const manager = process.env.MANAGER;
+
+            if (
+              !customer ||
+              !amount ||
+              !reason ||
+              !["10%", "25%"].includes(discount) ||
+              !/^\d+(\.\d{1,2})?$/.test(amount)
+            ) {
+              await github.rest.issues.addLabels({
+                ...context.repo,
+                issue_number: issue.number,
+                labels: ["discount-invalid"]
+              });
+
+              await github.rest.issues.createComment({
+                ...context.repo,
+                issue_number: issue.number,
+                body: "## Request validation failed\n\nThe submitted request contains missing or invalid information. Please correct the request and submit a new one.\n\n**Audit:** Automated validation failed."
+              });
+
+              return;
+            }
+
+            if (discount === "10%") {
+               await github.rest.issues.addLabels({
+                ...context.repo,
+                issue_number: issue.number,
+                labels: ["discount-approved"]
+              });
+
+               await github.rest.issues.addLabels({
+                ...context.repo,
+                issue_number: issue.number,
+                labels: ["discount-invalid"]
+                });
+
+                return;
+            }
+
+            if (!manager) {
+              core.setFailed(
+                "MANAGER_GITHUB_USERNAME repository variable is missing."
+              );
+              return;
+            }
+
+            await github.rest.issues.addLabels({
+              ...context.repo,
+              issue_number: issue.number,
+              labels: ["manager-review"]
+            });
+
+            await github.rest.issues.addAssignees({
+              ...context.repo,
+              issue_number: issue.number,
+              assignees: [manager]
+            });
+
+            await github.rest.issues.createComment({
+              ...context.repo,
+              issue_numner: issue.number,
+              body: `## Manager approval required\n\n- Customer: ${customer}\n- Discount: ${discount}\n- Opportunity value: ${amount}\n- Reason: ${reason}\n\Assigned manager: @${manager}\n\nThe manager must comment with \`/approve\` or \`/reject\` to make a decision.\n\n**Audit:** Request routed for manager approval.`
+            });
+
+  manager-decision:
+    name: Process Manager Decision
+    if: github.event_name == 'issue_comment'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Validate and process manager decision
+        uses: actions/github-script@v7
+        env:
+          MANAGER: ${{ vars.MANAGER_GITHUB_USERNAME }}
+        with:
+          script: |
+            const issue = context.payload.issue;
+            const comment = context.payload.comment;
+            const command = comment.body.trim().toLowerCase();
+            const actor = comment.user.login;
+            const manager = process.env.MANAGER;
+
+            if (!["/approve", "/reject"].includes(command)) {
+              core.info("No approval command detected.");
+              return;
+            }
+
+            if (!manager || actor.toLowerCase() !== manager.toLowerCase()) {
+              core.warning(
+                `Unauthorized approval attempt by ${actor}.`
+              );
+              return;
+            }
+
+            const isPending =issue.labels.some(
+              label => label.name === "manager-review"
+            );
+
+            if (!isPending) {
+              core.warning("Request is not awaiting manager review.");
+              return;
+            }
+
+            const approved = command === "/approve";
+
+            await github.rest.issues.removeLabel({
+              ...context.repo,
+              issue_number: issue.number,
+              name: "manager-review"
+            });
+
+            await github.rest.issues.addLabels({
+              ...context.repo,
+              issue_number: issue.number,
+              labels: [
+                approved
+                  ? "discount-approved"
+                  : "discount-rejected"
+              ]
+            });
+
+            await github.rest.issues.createComment({
+              ...context.repo,
+              issue_number: issue.number,
+              body: `## Manager decision recorded\n\n**Decision:** ${approved ? "APPROVED" : "REJECTED"}\n\n**Manager:** @${actor}\n\n**Audit:** Decision recorded through the authorized Github approval workflow.`
+            });
+
+            core.info(
+              `Request ${issue.number}: ${approved ? "approved" : "rejected"}`
+            );
+
+
+            
