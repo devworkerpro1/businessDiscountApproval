@@ -1,0 +1,41 @@
+name: Discount Request
+description: Submit a customer discount approval request
+title: "Discount request: "
+labels: ["discount-request"]
+body:
+  - type: input
+    id: customer
+    attributes:
+      label: Customer name
+      description: Enter the customer or company name
+      placeholder: Tech
+    validations:
+      required: true
+
+  - type: dropdown
+    id: discount_percentage
+    attributes:
+      label: Discount percentage
+      options:
+        - "10%"
+        - "25%"
+    validations:
+      required: true
+
+  - type: input
+    id: order_amount
+    attributes:
+      label: Opportunity value
+      description: Enter the total opportunity value.
+      placeholder: "50000"
+    validations:
+      required: true
+
+  - type: textarea
+    id: reason
+    attributes:
+      label: Business justification
+      description: Explain why this discount is being requested
+      placeholder: Provide the reason for the request
+    validations:
+      required: true
