@@ -18,7 +18,7 @@ concurrency:
 jobs:
   process-request:
     name: Process Discount Request
-    if: github.event.name == 'issues'
+    if: github.event_name == 'issues'
     runs-on: ubuntu-latest
 
     steps:
